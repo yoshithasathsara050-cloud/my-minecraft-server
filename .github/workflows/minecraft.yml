@@ -1,0 +1,80 @@
+name: Minecraft Server + Web Console
+
+on:
+  workflow_dispatch:
+
+jobs:
+  minecraft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    steps:
+    - name: Install Dependencies
+      run: |
+        sudo apt-get install -y openjdk-21-jre-headless tmux
+
+    - name: Install ttyd (Web Terminal)
+      run: |
+        sudo wget -O /usr/local/bin/ttyd https://github.com/tsl0922/ttyd/releases/download/1.7.7/ttyd.x86_64
+        sudo chmod +x /usr/local/bin/ttyd
+
+    - name: Install Ngrok
+      run: |
+        curl -s https://ngrok-agent.s3.amazonaws.com/ngrok.asc | sudo tee /etc/apt/trusted.gpg.d/ngrok.asc >/dev/null
+        echo "deb https://ngrok-agent.s3.amazonaws.com buster main" | sudo tee /etc/apt/sources.list.d/ngrok.list
+        sudo apt update && sudo apt install -y ngrok
+        ngrok authtoken ${{ secrets.NGROK_AUTH_TOKEN }}
+
+    - name: Download Paper MC
+      run: |
+        wget -O server.jar https://api.papermc.io/v2/projects/paper/versions/1.21.4/builds/latest/downloads/paper-1.21.4.jar
+        echo "eula=true" > eula.txt
+
+    - name: Start Everything
+      run: |
+        # tmux session එකක් හදලා minecraft start කරනවා
+        tmux new-session -d -s mc "java -Xmx5G -Xms2G -jar server.jar nogui"
+
+        # ttyd start — tmux session ෙකට attach වෙනවා
+        ttyd --port 7681 --writable tmux attach-session -t mc &
+
+        sleep 3
+
+        # Minecraft port tunnel
+        ngrok tcp 25565 --log=stdout &
+
+        # Console web tunnel
+        ngrok http 7681 --log=stdout &
+
+        sleep 8
+
+        # Addresses print කරනවා
+        echo "========================================="
+        MC_ADDR=$(curl -s http://localhost:4040/api/tunnels | python3 -c "
+        import sys,json
+        t=json.load(sys.stdin)['tunnels']
+        for x in t:
+          if x['proto']=='tcp': print(x['public_url'].replace('tcp://',''))
+        ")
+
+        CONSOLE_URL=$(curl -s http://localhost:4040/api/tunnels | python3 -c "
+        import sys,json
+        t=json.load(sys.stdin)['tunnels']
+        for x in t:
+          if x['proto']=='https' and '7681' in x['config']['addr']: print(x['public_url'])
+        ")
+
+        echo "🎮 MINECRAFT ADDRESS : $MC_ADDR"
+        echo "🖥️  CONSOLE URL       : $CONSOLE_URL"
+        echo "========================================="
+
+        # Server keep alive
+        wait
+```
+
+---
+
+## මොකද් වෙන්නෙ?
+```
+🎮 MINECRAFT ADDRESS : 0.tcp.ngrok.io:12345
+🖥️  CONSOLE URL       : https://abc123.ngrok.io
